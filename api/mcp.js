@@ -370,6 +370,24 @@ async function submitReportToCity(body) {
     const vehicleQ = (schema.questions || []).find((q) => typeof q.question === 'string' && q.question.toLowerCase().includes('make, model'));
     const vehicleQuestionId = vehicleQ ? String(vehicleQ.id ?? vehicleQ.primary_key ?? '') : '';
 
+    // SeeClickFix validates the nature answer against the live picklist, and
+    // its stored keys are not the display names: most carry a leading space
+    // (the valid key is ' Car traveling in bike lane'). validateReport trims
+    // caller input, so a trimmed name can never match a key verbatim and
+    // every submission 422s. Resolve the intended option against the schema
+    // (same lookup as index.html's getNatureSelectValues) and send its key
+    // exactly as stored.
+    const natureQ = (schema.questions || []).find((q) =>
+        String(q.id ?? '') === NATURE_QUESTION_ID ||
+        String(q.primary_key ?? '') === NATURE_QUESTION_ID ||
+        (typeof q.question === 'string' && q.question.startsWith('What is the nature of the issue')));
+    const natureValues = natureQ && Array.isArray(natureQ.select_values) ? natureQ.select_values : [];
+    const natureMatch = natureValues.find((v) => typeof v.name === 'string' && v.name.trim().toLowerCase() === r.nature.trim().toLowerCase());
+    if (!natureMatch) {
+        throw failure(400, `nature "${r.nature}" is not one of the SeeClickFix options for this request type: ${natureValues.map((v) => String(v.name || '').trim()).join('; ')}`);
+    }
+    const natureAnswer = natureMatch.key;
+
     const vehicleAndPlate = [
         [r.vehicle, r.plate].filter(Boolean).join(' '),
         r.companyName,
@@ -383,7 +401,7 @@ async function submitReportToCity(body) {
     form.append('request_type_id', VEHICLE_REQUEST_TYPE_ID);
     form.append('answers[summary]', r.summary);
     form.append('answers[description]', r.description);
-    form.append(`answers[${NATURE_QUESTION_ID}]`, r.nature);
+    form.append(`answers[${NATURE_QUESTION_ID}]`, natureAnswer);
     if (r.timing) form.append(`answers[${TIMING_QUESTION_ID}]`, r.timing);
     if (vehicleQuestionId && vehicleAndPlate) form.append(`answers[${vehicleQuestionId}]`, vehicleAndPlate);
     form.append('answers[issue_image]', new Blob([r.photo], { type: 'image/jpeg' }), 'photo.jpg');
