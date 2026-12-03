@@ -16,6 +16,9 @@
 //                                                                   mirrors; NEVER contacts the City
 //   submit_report_to_city     { ...report fields, dry_run?: true }  files a real SeeClickFix ticket,
 //                                                                   then records it like the web app
+//   post_comment              { issue_id, comment, dry_run?: true } posts a public comment on an
+//                                                                   existing SeeClickFix issue, as the
+//                                                                   account the SEECLICKFIX_TOKEN belongs to
 //
 // The two submit actions are separate names on purpose, with no shared "submit with a suppress flag":
 // suppression in the web app is structural (the browser simply never calls SeeClickFix), and
@@ -429,7 +432,30 @@ async function submitReportToCity(body) {
     return { dry_run: false, submitted: true, issueId: String(data.id), link: entry.link, bluStatus: entry.bluStatus, bikeBureauStatus: entry.bikeBureauStatus };
 }
 
-const ACTIONS = { list_reports: listReports, get_report: getReport, sync_status: syncStatus, trigger_sync: triggerSync, submit_report_suppressed: submitReportSuppressed, submit_report_to_city: submitReportToCity };
+// COMMENT: posts a public comment on an existing SeeClickFix issue, under the
+// same account token submit_report_to_city files tickets with. Only real
+// (numeric) issue ids — a suppressed report has no city issue to comment on.
+// Like the submit actions, a real post requires dry_run explicitly === false.
+async function postComment(body) {
+    const token = process.env.SEECLICKFIX_TOKEN;
+    if (!token) throw failure(500, 'Server is missing SEECLICKFIX_TOKEN');
+    const issueId = requireString(body, 'issue_id');
+    if (!/^\d+$/.test(issueId)) throw failure(400, 'issue_id must be a numeric SeeClickFix issue id');
+    const comment = requireString(body, 'comment');
+    if (body.dry_run !== false) {
+        return { dry_run: true, posted: false, plan: { issueId, comment }, note: 'dry run: no comment posted; pass dry_run=false to post it on SeeClickFix' };
+    }
+    const res = await fetch(`${SCF_API}/issues/${issueId}/comments`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ comment }),
+    });
+    if (!res.ok) throw failure(502, `SeeClickFix refused the comment (${res.status}): ${await res.text()}`);
+    const data = await res.json().catch(() => null);
+    return { dry_run: false, posted: true, issueId, commentId: data && data.id != null ? String(data.id) : null };
+}
+
+const ACTIONS = { list_reports: listReports, get_report: getReport, sync_status: syncStatus, trigger_sync: triggerSync, submit_report_suppressed: submitReportSuppressed, submit_report_to_city: submitReportToCity, post_comment: postComment };
 
 async function handler(req, res) {
     if (req.method !== 'POST') {

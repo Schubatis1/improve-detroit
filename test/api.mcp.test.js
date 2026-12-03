@@ -185,3 +185,62 @@ describe('submit actions', () => {
         expect((await call({ action: 'get_report', issueId: 'sup-x' })).code).toBe(400);
     });
 });
+
+describe('post_comment', () => {
+    const COMMENT = { issue_id: '23353504', comment: 'Thank you for your response.' };
+
+    it('is a dry run by default and posts nothing', async () => {
+        process.env.SEECLICKFIX_TOKEN = 'scf-tok';
+        try {
+            const r = await call({ action: 'post_comment', ...COMMENT });
+            expect(r.code).toBe(200);
+            expect(r.body).toMatchObject({ dry_run: true, posted: false, plan: { issueId: '23353504', comment: COMMENT.comment } });
+            expect(global.fetch).not.toHaveBeenCalled();
+        } finally {
+            delete process.env.SEECLICKFIX_TOKEN;
+        }
+    });
+
+    it('posts the comment verbatim to the issue comments endpoint', async () => {
+        process.env.SEECLICKFIX_TOKEN = 'scf-tok';
+        global.fetch = vi.fn(async () => ({ ok: true, status: 201, json: async () => ({ id: 777 }) }));
+        try {
+            const r = await call({ action: 'post_comment', ...COMMENT, dry_run: false });
+            expect(r.code).toBe(200);
+            expect(r.body).toMatchObject({ dry_run: false, posted: true, issueId: '23353504', commentId: '777' });
+            expect(global.fetch).toHaveBeenCalledTimes(1);
+            const [url, opts] = global.fetch.mock.calls[0];
+            expect(url).toBe('https://seeclickfix.com/api/v2/issues/23353504/comments');
+            expect(opts.method).toBe('POST');
+            expect(opts.headers.authorization).toBe('Bearer scf-tok');
+            expect(JSON.parse(opts.body)).toEqual({ comment: COMMENT.comment });
+        } finally {
+            delete process.env.SEECLICKFIX_TOKEN;
+        }
+    });
+
+    it('validates issue id and comment before any network call', async () => {
+        process.env.SEECLICKFIX_TOKEN = 'scf-tok';
+        try {
+            expect((await call({ action: 'post_comment', issue_id: 'sup-1796254423677-213402', comment: 'x', dry_run: false })).code).toBe(400);
+            expect((await call({ action: 'post_comment', issue_id: 'abc', comment: 'x', dry_run: false })).code).toBe(400);
+            expect((await call({ action: 'post_comment', issue_id: '23353504', comment: '  ', dry_run: false })).code).toBe(400);
+            expect((await call({ action: 'post_comment', issue_id: '23353504', dry_run: false })).code).toBe(400);
+            expect(global.fetch).not.toHaveBeenCalled();
+        } finally {
+            delete process.env.SEECLICKFIX_TOKEN;
+        }
+    });
+
+    it('surfaces a SeeClickFix refusal as a 502', async () => {
+        process.env.SEECLICKFIX_TOKEN = 'scf-tok';
+        global.fetch = vi.fn(async () => ({ ok: false, status: 403, text: async () => 'forbidden' }));
+        try {
+            const r = await call({ action: 'post_comment', ...COMMENT, dry_run: false });
+            expect(r.code).toBe(502);
+            expect(r.body.error).toContain('403');
+        } finally {
+            delete process.env.SEECLICKFIX_TOKEN;
+        }
+    });
+});
