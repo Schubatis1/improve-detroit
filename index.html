@@ -4565,7 +4565,7 @@
             }
             list.innerHTML = entries.map((entry) => `
                 <div class="bg-white rounded-lg shadow-sm p-3 flex gap-3 items-center">
-                    <img src="${entry.thumbnail}" class="w-12 h-12 object-cover rounded flex-shrink-0" alt="Submitted photo">
+                    <img src="${entry.thumbnail || entry.photoUrl || ''}" class="w-12 h-12 object-cover rounded flex-shrink-0" alt="Submitted photo">
                     <div class="flex-1 min-w-0">
                         <p class="text-sm font-medium text-detroit-dark truncate">${escapeHtml(entry.address || '')}</p>
                         <p class="text-[10px] text-slate-400">${entry.suppressed ? 'Not reported to Detroit' : `#${entry.issueId}`} &middot; ${new Date(entry.submittedAt).toLocaleString()}</p>
@@ -4615,7 +4615,7 @@
                 const dateStr = new Date(entry.submittedAt).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
                 return `
                     <div class="bg-white rounded-lg shadow-sm p-3 flex gap-3 items-center">
-                        <img src="${entry.thumbnail}" class="w-10 h-10 object-cover rounded flex-shrink-0" alt="Submitted photo">
+                        <img src="${entry.thumbnail || entry.photoUrl || ''}" class="w-10 h-10 object-cover rounded flex-shrink-0" alt="Submitted photo">
                         <div class="flex-1 min-w-0">
                             <p class="text-xs font-medium text-detroit-dark truncate">${escapeHtml(entry.address || '')}</p>
                             <p class="text-[10px] text-slate-400 truncate">${entry.suppressed ? 'Not reported to Detroit' : `#${entry.issueId}`} &middot; ${dateStr}${currentGeofence ? ` &middot; currently: ${escapeHtml(currentGeofence.name)}` : ''}</p>
@@ -5360,7 +5360,7 @@
                 const visible = historyListExpanded ? filtered : filtered.slice(0, HISTORY_LIST_COLLAPSED_COUNT);
                 historyList.innerHTML = visible.map((entry) => `
                     <div class="bg-white rounded-lg shadow-sm p-3 flex gap-3 items-center cursor-pointer hover:shadow-md transition" onclick="openHistoryFlyIn(${historyCache.indexOf(entry)})">
-                        <img src="${entry.thumbnail}" class="w-12 h-12 lg:w-32 lg:h-32 object-cover rounded-lg flex-shrink-0" alt="Submitted photo">
+                        <img src="${entry.thumbnail || entry.photoUrl || ''}" class="w-12 h-12 lg:w-32 lg:h-32 object-cover rounded-lg flex-shrink-0" alt="Submitted photo">
                         <div class="flex-1 min-w-0">
                             <p class="text-sm font-medium text-detroit-dark truncate">${entry.address}</p>
                             <p class="text-[10px] font-bold uppercase text-slate-500 truncate">${entry.status}${entry.bluStatus ? ` &middot; BLU: ${entry.bluStatus}` : ''}${entry.bikeBureauStatus ? ` &middot; BB: ${entry.bikeBureauStatus}` : ''}</p>
@@ -5409,7 +5409,7 @@
 
             itemFlyInBody.innerHTML = `
                 <div class="bg-white rounded-lg shadow-sm p-3 flex gap-3 items-center">
-                    <img src="${entry.thumbnail}" class="w-16 h-16 object-cover rounded-lg flex-shrink-0" alt="Submitted photo">
+                    <img src="${entry.thumbnail || entry.photoUrl || ''}" class="w-16 h-16 object-cover rounded-lg flex-shrink-0" alt="Submitted photo">
                     <div class="flex-1 min-w-0">
                         <p class="text-xs text-slate-400">${entry.suppressed ? 'Not reported to Detroit' : `#${entry.issueId}`} &middot; ${new Date(entry.submittedAt).toLocaleString()}</p>
                         <p class="text-xs font-bold uppercase text-slate-500 mt-1">${entry.status}${entry.bluStatus ? ` &middot; BLU: ${entry.bluStatus}` : ''}${entry.bikeBureauStatus ? ` &middot; BB: ${entry.bikeBureauStatus}` : ''}${entry.parkingDeptFlag ? ` &middot; Parking Dept: ${parkingDeptFlagLabel(entry.parkingDeptFlag)}` : ''}</p>

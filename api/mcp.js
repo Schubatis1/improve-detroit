@@ -260,7 +260,7 @@ function buildEntry(r, { suppressed, issueId }) {
     const companyIds = usdotIds.length === 0 ? parseCompanyIds(r.companyName || '') : [];
     return {
         entry: {
-            thumbnail: null, // browser generates a 96x96 canvas thumbnail; server-side needs `sharp` (v1 omits it)
+            thumbnail: null, // filled in by writeHistory() via makeServerThumbnail(); stays null if sharp fails
             address: r.address,
             submittedAt: new Date().toISOString(),
             status: suppressed ? 'Suppressed' : 'Open',
@@ -289,6 +289,25 @@ function buildEntry(r, { suppressed, issueId }) {
     };
 }
 
+// Server-side equivalent of the browser's makeThumbnail(): a 96x96
+// center-cropped JPEG data URL (quality 0.6) stored on the history entry.
+// The history list renders entry.thumbnail directly, so a missing thumbnail
+// shows as a broken-image box in the app. Best-effort: any failure (sharp
+// unavailable, undecodable photo) returns null and the app falls back to
+// photoUrl.
+async function makeServerThumbnail(photo) {
+    try {
+        const sharp = require('sharp');
+        const out = await sharp(photo)
+            .resize(96, 96, { fit: 'cover', position: 'centre' })
+            .jpeg({ quality: 60 })
+            .toBuffer();
+        return `data:image/jpeg;base64,${out.toString('base64')}`;
+    } catch {
+        return null;
+    }
+}
+
 // Writes the history doc + plate/USDOT/company index docs in one batch, then
 // uploads the photo and flips the mirror statuses — the same order the browser
 // uses (durable record first, slow photo second).
@@ -296,6 +315,7 @@ async function writeHistory(r, { suppressed, issueId }) {
     const app = submitAdminApp();
     const root = await userRoot();
     const { entry, plateIds, usdotIds, companyIds } = buildEntry(r, { suppressed, issueId });
+    entry.thumbnail = await makeServerThumbnail(r.photo);
     const db = admin.firestore(app);
     const batch = db.batch();
     batch.set(root.collection('history').doc(String(issueId)), entry);
