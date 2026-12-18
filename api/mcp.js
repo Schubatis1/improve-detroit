@@ -19,6 +19,12 @@
 //   post_comment              { issue_id, comment, dry_run?: true } posts a public comment on an
 //                                                                   existing SeeClickFix issue, as the
 //                                                                   account the SEECLICKFIX_TOKEN belongs to
+//   delete_history_entry      { issueId, dry_run?: true }         deletes one of the owner's own
+//                                                                   history entries (plus its photo and
+//                                                                   its plate/company/USDOT index
+//                                                                   references). It never touches
+//                                                                   SeeClickFix: a city ticket, if one
+//                                                                   exists, stays filed with the City.
 //
 // The two submit actions are separate names on purpose, with no shared "submit with a suppress flag":
 // suppression in the web app is structural (the browser simply never calls SeeClickFix), and
@@ -475,7 +481,44 @@ async function postComment(body) {
     return { dry_run: false, posted: true, issueId, commentId: data && data.id != null ? String(data.id) : null };
 }
 
-const ACTIONS = { list_reports: listReports, get_report: getReport, sync_status: syncStatus, trigger_sync: triggerSync, submit_report_suppressed: submitReportSuppressed, submit_report_to_city: submitReportToCity, post_comment: postComment };
+// DELETE: removes one of the owner's own history entries — the Firestore doc,
+// its stored photo, and its references in the plate / USDOT / company index
+// docs (the reverse of writeHistory). Like the other write actions it defaults
+// to dry_run; a real delete requires dry_run explicitly === false. This only
+// removes the app's own record: it never contacts SeeClickFix, so a report
+// that was filed with the City stays filed there.
+async function deleteHistoryEntry(body) {
+    const issueId = String(body.issueId || '');
+    if (!/^(\d{1,20}|sup-\d+-[a-z0-9]+)$/.test(issueId)) throw failure(400, 'issueId must be a number or a suppressed-report id');
+    const root = await userRoot();
+    const ref = root.collection('history').doc(issueId);
+    const doc = await ref.get();
+    if (!doc.exists) throw failure(404, 'No report with that issueId');
+    const e = doc.data();
+    const summary = summarize(doc.id, e);
+    if (body.dry_run !== false) {
+        return { dry_run: true, deleted: false, plan: { issueId, report: summary }, note: 'dry run: nothing deleted; pass dry_run=false to delete this history entry' };
+    }
+    const app = submitAdminApp();
+    const db = admin.firestore(app);
+    const batch = db.batch();
+    batch.delete(ref);
+    const remove = admin.firestore.FieldValue.arrayRemove(issueId);
+    for (const plateId of e.plateIds || []) batch.update(root.collection('plates').doc(plateId), { incidentIds: remove });
+    for (const usdotId of e.usdotIds || []) batch.update(root.collection('usdotNumbers').doc(usdotId), { incidentIds: remove });
+    for (const companyId of e.companyIds || []) batch.update(root.collection('companies').doc(companyId), { incidentIds: remove });
+    await batch.commit();
+    let photoDeleted = false;
+    try {
+        await admin.storage(app).bucket().file(`history/${cachedSubmitUid}/${issueId}.jpg`).delete();
+        photoDeleted = true;
+    } catch {
+        // No stored photo (or already gone) — the entry itself is deleted either way.
+    }
+    return { dry_run: false, deleted: true, issueId, photoDeleted, report: summary };
+}
+
+const ACTIONS = { list_reports: listReports, get_report: getReport, sync_status: syncStatus, trigger_sync: triggerSync, submit_report_suppressed: submitReportSuppressed, submit_report_to_city: submitReportToCity, post_comment: postComment, delete_history_entry: deleteHistoryEntry };
 
 async function handler(req, res) {
     if (req.method !== 'POST') {

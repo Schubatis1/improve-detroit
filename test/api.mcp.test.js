@@ -3,7 +3,7 @@
 const admin = require('firebase-admin');
 
 const DOCS = [
-    { id: '101', data: { submittedAt: '2026-10-01T10:00:00Z', address: 'A St', status: 'Open', bluStatus: 'submitted', bikeBureauStatus: 'FAILED', photoUrl: 'https://secret/photo', lat: 1, lng: 2 } },
+    { id: '101', data: { submittedAt: '2026-10-01T10:00:00Z', address: 'A St', status: 'Open', bluStatus: 'submitted', bikeBureauStatus: 'FAILED', photoUrl: 'https://secret/photo', lat: 1, lng: 2, plateIds: ['ABC123'], companyIds: [], usdotIds: [] } },
     { id: '102', data: { submittedAt: '2026-10-05T10:00:00Z', address: 'B St', status: 'Open', bluStatus: 'pending', bikeBureauStatus: 'pending' } },
     { id: '103', data: { submittedAt: '2026-10-09T10:00:00Z', address: 'C St', status: 'Closed', bluStatus: 'submitted', bikeBureauStatus: 'submitted' } },
 ];
@@ -11,7 +11,9 @@ const DOCS = [
 // Records of everything the submit actions write, for assertions.
 const WRITES = [];
 const UPDATES = [];
+const DELETES = [];
 const STORAGE_SAVES = [];
+const STORAGE_DELETES = [];
 
 function fakeCollection(filters = [], name = 'history') {
     const rows = () => DOCS.filter((d) => filters.every(([f, v]) => d.data[f] === v));
@@ -33,9 +35,17 @@ const fsObj = {
     collection: () => ({ doc: () => ({ collection: (name) => fakeCollection([], name) }) }),
     batch: () => {
         const sets = [];
+        const updates = [];
+        const deletes = [];
         return {
             set: (ref, data, opts) => sets.push({ ref, data, opts }),
-            commit: async () => { for (const s of sets) WRITES.push({ collection: s.ref._collection, id: s.ref._id, data: s.data, opts: s.opts }); },
+            update: (ref, fields) => updates.push({ ref, fields }),
+            delete: (ref) => deletes.push({ ref }),
+            commit: async () => {
+                for (const s of sets) WRITES.push({ collection: s.ref._collection, id: s.ref._id, data: s.data, opts: s.opts });
+                for (const u of updates) UPDATES.push({ collection: u.ref._collection, id: u.ref._id, fields: u.fields });
+                for (const d of deletes) DELETES.push({ collection: d.ref._collection, id: d.ref._id });
+            },
         };
     },
 };
@@ -44,8 +54,8 @@ defineAdmin('apps', []);
 defineAdmin('initializeApp', vi.fn((opts, name) => { const app = { name }; admin.apps.push(app); return app; }));
 defineAdmin('credential', { cert: vi.fn((x) => x) });
 defineAdmin('auth', vi.fn(() => authObj));
-defineAdmin('firestore', Object.assign(vi.fn(() => fsObj), { FieldValue: { arrayUnion: (v) => ({ __arrayUnion: [v] }) } }));
-defineAdmin('storage', vi.fn(() => ({ bucket: () => ({ file: (path) => ({ save: async (buf) => { STORAGE_SAVES.push({ path, bytes: buf.length }); } }) }) })));
+defineAdmin('firestore', Object.assign(vi.fn(() => fsObj), { FieldValue: { arrayUnion: (v) => ({ __arrayUnion: [v] }), arrayRemove: (v) => ({ __arrayRemove: [v] }) } }));
+defineAdmin('storage', vi.fn(() => ({ bucket: () => ({ file: (path) => ({ save: async (buf) => { STORAGE_SAVES.push({ path, bytes: buf.length }); }, delete: async () => { STORAGE_DELETES.push({ path }); } }) }) })));
 
 const handler = require('../api/mcp.js');
 
@@ -62,7 +72,9 @@ beforeEach(() => {
     global.fetch = vi.fn(async () => ({ status: 204 }));
     WRITES.length = 0;
     UPDATES.length = 0;
+    DELETES.length = 0;
     STORAGE_SAVES.length = 0;
+    STORAGE_DELETES.length = 0;
 });
 
 describe('auth', () => {
@@ -242,5 +254,30 @@ describe('post_comment', () => {
         } finally {
             delete process.env.SEECLICKFIX_TOKEN;
         }
+    });
+});
+
+describe('delete_history_entry', () => {
+    it('is a dry run by default and deletes nothing', async () => {
+        const r = await call({ action: 'delete_history_entry', issueId: '101' });
+        expect(r.code).toBe(200);
+        expect(r.body).toMatchObject({ dry_run: true, deleted: false });
+        expect(r.body.plan.report.address).toBe('A St');
+        expect(DELETES).toEqual([]);
+        expect(STORAGE_DELETES).toEqual([]);
+    });
+    it('deletes the entry, its photo and its index references with dry_run=false', async () => {
+        const r = await call({ action: 'delete_history_entry', issueId: '101', dry_run: false });
+        expect(r.code).toBe(200);
+        expect(r.body).toMatchObject({ dry_run: false, deleted: true, issueId: '101', photoDeleted: true });
+        expect(DELETES).toEqual([{ collection: 'history', id: '101' }]);
+        expect(UPDATES).toEqual([{ collection: 'plates', id: 'ABC123', fields: { incidentIds: { __arrayRemove: ['101'] } } }]);
+        expect(STORAGE_DELETES).toEqual([{ path: 'history/uid1/101.jpg' }]);
+        expect(global.fetch).not.toHaveBeenCalled();
+    });
+    it('validates ids and 404s on unknown entries', async () => {
+        expect((await call({ action: 'delete_history_entry', issueId: '../x', dry_run: false })).code).toBe(400);
+        expect((await call({ action: 'delete_history_entry', issueId: '999', dry_run: false })).code).toBe(404);
+        expect(DELETES).toEqual([]);
     });
 });
