@@ -37,7 +37,7 @@
          file -- bump it (matching APP_VERSION below) whenever config.js or
          this file changes, so a browser that loaded the page just before a
          deploy doesn't keep running stale config after a normal refresh. -->
-    <script src="config.js?v=3.48.0"></script>
+    <script src="config.js?v=3.48.2"></script>
     <!-- Firebase (compat build, so it works as a plain global like the rest
          of this no-build page) -- syncs submission history to Firestore. -->
     <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
@@ -168,6 +168,10 @@
         <button id="debugToggleBtn" class="text-left text-sm font-semibold text-detroit-navy hover:text-detroit-teal py-2">
             Show Debug Console
         </button>
+        <button id="geminiToggleBtn" class="text-left text-sm font-semibold text-detroit-navy hover:text-detroit-teal py-2">
+            Disable Gemini Temporarily
+        </button>
+        <p id="geminiToggleStatus" class="text-[10px] text-slate-400 -mt-1 mb-1"></p>
         <button id="signOutBtn" class="text-left text-sm font-semibold text-detroit-navy hover:text-detroit-teal py-2">
             Sign Out
         </button>
@@ -1124,13 +1128,17 @@
         // API keys/IDs, geofences, and message pools all live in config.js
         // (loaded above as window.APP_CONFIG) -- edit that file to
         // customize behavior instead of this one.
-        const APP_VERSION = '3.48.1';
+        const APP_VERSION = '3.48.2';
         const CONFIG = window.APP_CONFIG;
 
         // Shown on the Release Notes screen (hamburger menu). Newest first.
         // Hand-maintained -- bump this alongside APP_VERSION when shipping
         // anything user-visible.
         const RELEASE_NOTES = [
+            { version: '3.48.2', date: '2026-12-18', notes: [
+                'New in the menu: "Disable Gemini Temporarily" turns off the Gemini connection on this device until you turn it back on. Photo and comment classification then fall back to manual entry and keyword matching instead of calling Gemini.',
+                'Submitting a report now celebrates with a full-screen burst of Detroit green and white confetti.',
+            ] },
             { version: '3.48.1', date: '2026-09-29', notes: [
                 'Fixed: a submitted report could silently never show up in your history if the full-size photo upload stalled or the app was closed right after "Submitted". The history entry is now saved first (and kept on this device until it syncs), with the photo uploaded afterward.',
                 'Fixed: if Improve Detroit briefly rate-limited the app (e.g. while Refresh All was running), a detected license plate could be silently left off the submitted ticket. Those lookups now retry, and the plate question is re-checked at submit time.',
@@ -1917,6 +1925,28 @@
             setDebugPanelVisible(debugPanel.classList.contains('hidden'));
             closeMenu();
         });
+
+        // Gemini temporary disable toggle (see isGeminiDisabled near
+        // callGeminiWithFallback). The button label and status line always
+        // reflect the current state, including on first load.
+        const geminiToggleBtn = document.getElementById('geminiToggleBtn');
+        const geminiToggleStatus = document.getElementById('geminiToggleStatus');
+        function refreshGeminiToggleUI() {
+            const disabled = isGeminiDisabled();
+            geminiToggleBtn.textContent = disabled ? 'Enable Gemini' : 'Disable Gemini Temporarily';
+            geminiToggleStatus.textContent = disabled
+                ? 'Gemini is OFF on this device. Photo and comment classification use manual entry and keyword matching until you turn it back on.'
+                : '';
+        }
+        geminiToggleBtn.addEventListener('click', () => {
+            const nowDisabled = !isGeminiDisabled();
+            setGeminiDisabled(nowDisabled);
+            refreshGeminiToggleUI();
+            logToConsole(nowDisabled
+                ? 'Gemini temporarily disabled from the menu. No Gemini calls will be made from this device until it is re-enabled.'
+                : 'Gemini re-enabled from the menu.');
+        });
+        refreshGeminiToggleUI();
 
         // Geofence Maintenance screen
         const geofenceMenuBtn = document.getElementById('geofenceMenuBtn');
@@ -3308,7 +3338,28 @@
         const GEMINI_MODEL = 'gemini-3.6-flash';
         const GEMINI_FALLBACK_MODEL = 'gemini-flash-latest';
 
+        // Temporary per-device Gemini kill switch (menu: "Disable Gemini
+        // Temporarily"). Stored in localStorage so it survives reloads
+        // until the user turns Gemini back on; it never touches the API
+        // key or the Firestore config. While disabled, every Gemini call
+        // fails fast here at the single choke point, and both call sites
+        // already degrade gracefully on an error (photo classification
+        // falls back to manual entry, comment classification fails closed).
+        const GEMINI_DISABLED_KEY = 'geminiDisabled';
+        function isGeminiDisabled() {
+            try { return localStorage.getItem(GEMINI_DISABLED_KEY) === '1'; } catch { return false; }
+        }
+        function setGeminiDisabled(disabled) {
+            try {
+                if (disabled) localStorage.setItem(GEMINI_DISABLED_KEY, '1');
+                else localStorage.removeItem(GEMINI_DISABLED_KEY);
+            } catch { /* storage unavailable (private mode etc.) -- the toggle just won't persist */ }
+        }
+
         async function callGeminiWithFallback(requestBody, logPrefix) {
+            if (isGeminiDisabled()) {
+                throw new Error('Gemini is temporarily disabled (menu toggle)');
+            }
             const attempt = async (model) => {
                 const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${CONFIG.geminiApiKey}`;
                 const response = await fetch(url, {
@@ -3805,6 +3856,64 @@
         combineReportsBtn.addEventListener('click', combineReports);
 
         // Submit a single queued item to Improve Detroit (SeeClickFix)
+        // Full-screen confetti burst (Detroit green and white) celebrating a
+        // successfully submitted report. Self-contained canvas animation, no
+        // library: three bursts (center, left, right), ~2.5 seconds, then
+        // the canvas removes itself. Purely decorative -- wrapped so a
+        // failure here can never affect the submission flow.
+        function fireSubmissionConfetti() {
+            try {
+                const canvas = document.createElement('canvas');
+                canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:9999;';
+                document.body.appendChild(canvas);
+                const ctx = canvas.getContext('2d');
+                canvas.width = window.innerWidth;
+                canvas.height = window.innerHeight;
+                const COLORS = ['#004445', '#19a696', '#a0d5b3', '#ffffff'];
+                const pieces = [];
+                const bursts = [
+                    { x: canvas.width / 2, delay: 0 },
+                    { x: canvas.width * 0.15, delay: 150 },
+                    { x: canvas.width * 0.85, delay: 300 },
+                ];
+                for (const burst of bursts) {
+                    for (let i = 0; i < 90; i++) {
+                        const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.6;
+                        const speed = 9 + Math.random() * 9;
+                        pieces.push({
+                            x: burst.x, y: canvas.height + 10,
+                            vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+                            w: 6 + Math.random() * 6, h: 8 + Math.random() * 8,
+                            color: COLORS[Math.floor(Math.random() * COLORS.length)],
+                            rotation: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 0.3,
+                            delay: burst.delay, circle: Math.random() < 0.3,
+                        });
+                    }
+                }
+                const start = performance.now();
+                (function frame(now) {
+                    const elapsed = now - start;
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    let alive = false;
+                    for (const p of pieces) {
+                        if (elapsed < p.delay) { alive = true; continue; }
+                        p.vy += 0.25; p.vx *= 0.99; p.vy *= 0.99;
+                        p.x += p.vx; p.y += p.vy; p.rotation += p.vr;
+                        if (p.y < canvas.height + 30) alive = true; else continue;
+                        ctx.save();
+                        ctx.translate(p.x, p.y);
+                        ctx.rotate(p.rotation);
+                        ctx.fillStyle = p.color;
+                        if (p.circle) { ctx.beginPath(); ctx.arc(0, 0, p.w / 2, 0, Math.PI * 2); ctx.fill(); }
+                        else ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h * (0.4 + Math.abs(Math.sin(p.rotation)) * 0.6));
+                        ctx.restore();
+                    }
+                    if (alive && elapsed < 4000) requestAnimationFrame(frame);
+                    else canvas.remove();
+                })(start);
+            } catch { /* confetti is decorative only */ }
+        }
+
         async function submitItem(item) {
             if (item.status === 'submitting' || item.status === 'success') return;
 
@@ -3994,6 +4103,7 @@
                 item.els.itemMsg.textContent = `Submitted — Issue #${data.id}`;
                 item.els.itemMsg.className = 'text-center text-xs font-bold text-detroit-dark';
                 item.els.submitBtn.textContent = 'Submitted ✓';
+                fireSubmissionConfetti();
 
                 try {
                     await addToHistory(item, data.id, address);
