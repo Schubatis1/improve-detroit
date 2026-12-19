@@ -37,7 +37,7 @@
          file -- bump it (matching APP_VERSION below) whenever config.js or
          this file changes, so a browser that loaded the page just before a
          deploy doesn't keep running stale config after a normal refresh. -->
-    <script src="config.js?v=3.48.2"></script>
+    <script src="config.js?v=3.48.3"></script>
     <!-- Firebase (compat build, so it works as a plain global like the rest
          of this no-build page) -- syncs submission history to Firestore. -->
     <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
@@ -1128,13 +1128,17 @@
         // API keys/IDs, geofences, and message pools all live in config.js
         // (loaded above as window.APP_CONFIG) -- edit that file to
         // customize behavior instead of this one.
-        const APP_VERSION = '3.48.2';
+        const APP_VERSION = '3.48.3';
         const CONFIG = window.APP_CONFIG;
 
         // Shown on the Release Notes screen (hamburger menu). Newest first.
         // Hand-maintained -- bump this alongside APP_VERSION when shipping
         // anything user-visible.
         const RELEASE_NOTES = [
+            { version: '3.48.3', date: '2026-12-19', notes: [
+                'The submission confetti now fills the entire screen: five cannons fire across the bottom so green and white pieces reach every corner.',
+                'On phones that support it, the phone gives a short rumble as each confetti cannon goes off.',
+            ] },
             { version: '3.48.2', date: '2026-12-18', notes: [
                 'New in the menu: "Disable Gemini Temporarily" turns off the Gemini connection on this device until you turn it back on. Photo and comment classification then fall back to manual entry and keyword matching instead of calling Gemini.',
                 'Submitting a report now celebrates with a full-screen burst of Detroit green and white confetti.',
@@ -3871,15 +3875,26 @@
                 canvas.height = window.innerHeight;
                 const COLORS = ['#004445', '#19a696', '#a0d5b3', '#ffffff'];
                 const pieces = [];
+                // Five cannons spread across the bottom so the confetti
+                // fills the entire screen, corners included.
                 const bursts = [
-                    { x: canvas.width / 2, delay: 0 },
-                    { x: canvas.width * 0.15, delay: 150 },
-                    { x: canvas.width * 0.85, delay: 300 },
+                    { x: canvas.width * 0.02, delay: 0 },
+                    { x: canvas.width * 0.27, delay: 120 },
+                    { x: canvas.width * 0.5, delay: 240 },
+                    { x: canvas.width * 0.73, delay: 360 },
+                    { x: canvas.width * 0.98, delay: 480 },
                 ];
+                // A short rumble as each cannon fires, on phones that
+                // support the Vibration API (a no-op elsewhere).
+                if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                    for (const burst of bursts) {
+                        setTimeout(() => { try { navigator.vibrate(50); } catch { /* vibration is decorative only */ } }, burst.delay);
+                    }
+                }
                 for (const burst of bursts) {
-                    for (let i = 0; i < 90; i++) {
-                        const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.6;
-                        const speed = 9 + Math.random() * 9;
+                    for (let i = 0; i < 150; i++) {
+                        const angle = -Math.PI / 2 + (Math.random() - 0.5) * 2.0;
+                        const speed = 11 + Math.random() * 11;
                         pieces.push({
                             x: burst.x, y: canvas.height + 10,
                             vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
@@ -3908,7 +3923,7 @@
                         else ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h * (0.4 + Math.abs(Math.sin(p.rotation)) * 0.6));
                         ctx.restore();
                     }
-                    if (alive && elapsed < 4000) requestAnimationFrame(frame);
+                    if (alive && elapsed < 6000) requestAnimationFrame(frame);
                     else canvas.remove();
                 })(start);
             } catch { /* confetti is decorative only */ }
