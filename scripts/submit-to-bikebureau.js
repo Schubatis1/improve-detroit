@@ -113,10 +113,13 @@ function sleep(ms) {
 }
 
 // Random pause between submissions so requests to Bike Bureau don't land
-// back-to-back -- same range as scripts/submit-to-blu.js.
+// back-to-back. Widened Dec 22, 2026 (was 30-121s): even on the Pi's home
+// connection, Cloudflare's "Verify you are human" check tended to appear
+// after only a few submissions at the old cadence, so the scheduled runs
+// now go slower and take fewer entries per run (see run-bikebureau.sh).
 function randomSubmissionDelayMs() {
-    const minSeconds = 30;
-    const maxSeconds = 121;
+    const minSeconds = 90;
+    const maxSeconds = 181;
     return (minSeconds + Math.random() * (maxSeconds - minSeconds)) * 1000;
 }
 
@@ -201,6 +204,45 @@ async function checkForCaptcha(page, { headed = false, captchaWaitMs = 5 * 60 * 
         await page.waitForTimeout(1000);
     }
     throw new CaptchaBlockedError(`Cloudflare "Verify you are human" challenge wasn't cleared within ${Math.round(captchaWaitMs / 1000)}s.`);
+}
+
+// Thrown when, after clicking Submit, no outcome signal arrives within the
+// wait window -- the submission may or may not have gone through. Caught
+// specially in main(): the entry is left 'pending' (never stamped 'failed'
+// on a guess) and the batch stops, because a site that stops confirming
+// submissions is behaving abnormally and the rest of the batch would hit
+// the same ambiguity.
+class SubmissionUnconfirmedError extends Error {}
+
+// After clicking Submit, the old code waited 20s for the Submit button to
+// hide and treated a timeout as a failure. That single brittle signal was
+// the biggest source of false failures: on Dec 22, 2026 there were 53
+// entries stranded in 'failed', essentially all with this same timeout.
+// Poll instead for any clear outcome signal for up to ~90s: the button
+// hiding (the original signal), the URL changing away from the form, or a
+// confirmation/thank-you text appearing. A visible alert (form rejection)
+// throws immediately with its text so the entry fails with the real reason.
+async function waitForSubmissionOutcome(page, { timeoutMs = 90000 } = {}) {
+    const submitButton = page.getByRole('button', { name: /^submit report$/i });
+    const startUrl = page.url();
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        try {
+            await submitButton.waitFor({ state: 'hidden', timeout: 2000 });
+            return 'submit button hid';
+        } catch {
+            // Still visible -- keep polling the other signals.
+        }
+        if (page.url() !== startUrl) return 'page navigated after submit';
+        const confirmed = page.getByText(/thank you|submitted|successfully|we received|report received/i).first();
+        if (await confirmed.isVisible().catch(() => false)) return 'confirmation text appeared';
+        const alert = page.getByRole('alert').first();
+        if (await alert.isVisible().catch(() => false)) {
+            const text = (await alert.innerText().catch(() => '')).trim();
+            if (text) throw new Error(`Bike Bureau rejected the submission: ${text}`);
+        }
+    }
+    throw new SubmissionUnconfirmedError(`No submission outcome signal within ${Math.round(timeoutMs / 1000)}s of clicking Submit (button still visible, no confirmation text, no navigation).`);
 }
 
 async function debugDump(page, label) {
@@ -367,7 +409,8 @@ async function main() {
 
                 await checkForCaptcha(page, { headed: args.headed }); // one last check -- it can render in the gap between filling the form and clicking Submit
                 await page.getByRole('button', { name: /^submit report$/i }).click();
-                await page.getByRole('button', { name: /^submit report$/i }).waitFor({ state: 'hidden', timeout: 20000 });
+                const outcome = await waitForSubmissionOutcome(page);
+                console.log(`  Submission confirmed (${outcome}).`);
 
                 await doc.ref.set({ bikeBureauStatus: 'submitted', bikeBureauSubmittedAt: new Date().toISOString() }, { merge: true });
                 console.log(`  Submitted #${issueId}.`);
@@ -400,6 +443,19 @@ async function main() {
                     console.error(`  Browser/tab closed unexpectedly on #${issueId} -- stopping here. Re-run to pick up where this left off.`);
                     stopBatch = true; // reuses the same "stop, don't mark failed" path below
                     stopReason = 'the browser/tab closed unexpectedly';
+                } else if (err instanceof SubmissionUnconfirmedError) {
+                    // The click happened but the site never confirmed the
+                    // outcome, so this entry may or may not be submitted.
+                    // Do NOT stamp it 'failed': leave it 'pending' (with
+                    // the reason recorded) and stop the batch, since the
+                    // site is responding abnormally and the remaining
+                    // entries would face the same ambiguity.
+                    console.error(`  Submission outcome unconfirmed for #${issueId}: ${err.message} Leaving it 'pending' and stopping the batch.`);
+                    if (!args.dryRun) {
+                        await doc.ref.set({ bikeBureauError: err.message }, { merge: true });
+                    }
+                    stopBatch = true;
+                    stopReason = 'a submission outcome could not be confirmed';
                 } else {
                     console.error(`  Failed to submit #${issueId}: ${err.message}`);
                     if (!args.dryRun) {
