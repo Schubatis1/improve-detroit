@@ -21,11 +21,11 @@ describe('submit-to-bikebureau parseArgs', () => {
 });
 
 describe('randomSubmissionDelayMs', () => {
-    it('always falls within [30s, 121s)', () => {
+    it('always falls within [90s, 181s)', () => {
         for (let i = 0; i < 200; i++) {
             const ms = randomSubmissionDelayMs();
-            expect(ms).toBeGreaterThanOrEqual(30000);
-            expect(ms).toBeLessThan(121000);
+            expect(ms).toBeGreaterThanOrEqual(90000);
+            expect(ms).toBeLessThan(181000);
         }
     });
 });
