@@ -490,4 +490,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { parseArgs, randomSubmissionDelayMs };
+module.exports = { parseArgs, randomSubmissionDelayMs, loadServiceAccount, downloadToTempFile, fillSubmitForm, checkForCaptcha, CaptchaBlockedError, SUBMIT_URL };
