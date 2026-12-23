@@ -74,6 +74,17 @@ async function main() {
 
     const browser = await chromium.launch({ headless: false });
     const page = await browser.newPage();
+    // Same fix as submit-to-bikebureau.js (Dec 23, 2026): the 2 AM
+    // diagnostic showed Submit blocked because the form never got a
+    // location. Provide this entry's recorded coordinates to the browser
+    // context before the form loads.
+    if (entry.lat && entry.lng) {
+        await page.context().setGeolocation({ latitude: entry.lat, longitude: entry.lng }).catch(() => {});
+        await page.context().grantPermissions(['geolocation'], { origin: 'https://loudbicycle.com' }).catch(() => {});
+        log(`Browser geolocation set to entry coordinates ${entry.lat}, ${entry.lng}.`);
+    } else {
+        log('Entry has no lat/lng recorded; browser geolocation NOT set.');
+    }
     page.on('console', (msg) => log(`[console ${msg.type()}] ${msg.text()}`));
     page.on('pageerror', (err) => log(`[pageerror] ${err.message}`));
     page.on('requestfailed', (req) => log(`[requestfailed] ${req.method()} ${req.url()} -- ${req.failure() ? req.failure().errorText : 'unknown'}`));

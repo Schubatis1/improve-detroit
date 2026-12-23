@@ -397,6 +397,18 @@ async function main() {
             const tempPhotoPath = path.join(os.tmpdir(), `bikebureau-${issueId}.jpg`);
             try {
                 await downloadToTempFile(entry.photoUrl, tempPhotoPath);
+                // The form requires a location to submit and asks the
+                // browser for it ("Requesting your current location..."),
+                // which never resolves in an automated browser -- a Dec 23,
+                // 2026 diagnostic run on #22771780 showed the Submit click
+                // blocked with "Location is required to submit a report."
+                // even though the photo carries EXIF GPS. Give the browser
+                // context this entry's own recorded coordinates and the
+                // geolocation permission before the form loads.
+                if (entry.lat && entry.lng) {
+                    await context.setGeolocation({ latitude: entry.lat, longitude: entry.lng }).catch(() => {});
+                    await context.grantPermissions(['geolocation'], { origin: 'https://loudbicycle.com' }).catch(() => {});
+                }
                 await fillSubmitForm(page, entry, tempPhotoPath, args.headed);
 
                 if (args.dryRun) {
