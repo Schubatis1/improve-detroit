@@ -354,7 +354,11 @@ async function writeHistory(r, { suppressed, issueId }) {
             metadata: { metadata: { firebaseStorageDownloadTokens: token } },
         });
         const photoUrl = `https://firebasestorage.googleapis.com/v0/b/${STORAGE_BUCKET}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
-        photoFields = { photoUrl, bluStatus: 'pending', bikeBureauStatus: 'pending' };
+        // Bike Bureau creates a duplicate SeeClickFix issue for every
+        // submission, so a report that already went to the City is never
+        // queued for Bike Bureau (Adam's decision, Jan 1, 2027). Suppressed
+        // reports still queue: Bike Bureau is their only public record.
+        photoFields = { photoUrl, bluStatus: 'pending', bikeBureauStatus: suppressed ? 'pending' : 'skipped-city-filed' };
     } catch {
         photoFields = { bluStatus: 'photo-upload-failed', bikeBureauStatus: 'photo-upload-failed' };
     }

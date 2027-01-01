@@ -37,7 +37,7 @@
          file -- bump it (matching APP_VERSION below) whenever config.js or
          this file changes, so a browser that loaded the page just before a
          deploy doesn't keep running stale config after a normal refresh. -->
-    <script src="config.js?v=3.48.3"></script>
+    <script src="config.js?v=3.48.4"></script>
     <!-- Firebase (compat build, so it works as a plain global like the rest
          of this no-build page) -- syncs submission history to Firestore. -->
     <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
@@ -1128,13 +1128,16 @@
         // API keys/IDs, geofences, and message pools all live in config.js
         // (loaded above as window.APP_CONFIG) -- edit that file to
         // customize behavior instead of this one.
-        const APP_VERSION = '3.48.3';
+        const APP_VERSION = '3.48.4';
         const CONFIG = window.APP_CONFIG;
 
         // Shown on the Release Notes screen (hamburger menu). Newest first.
         // Hand-maintained -- bump this alongside APP_VERSION when shipping
         // anything user-visible.
         const RELEASE_NOTES = [
+            { version: '3.48.4', date: '2027-01-01', notes: [
+                'Reports filed with the City are no longer mirrored to Bike Bureau: Bike Bureau creates a duplicate city issue for every submission, which the city then merged with the original report. Suppressed reports still go to Bike Bureau as before.',
+            ] },
             { version: '3.48.3', date: '2026-12-19', notes: [
                 'The submission confetti now fills the entire screen: five cannons fire across the bottom so green and white pieces reach every corner.',
                 'On phones that support it, the phone gives a short rumble as each confetti cannon goes off.',
@@ -5258,10 +5261,10 @@
                 // leaves 'pending' (see isBluLocked/openHistoryFlyIn).
                 description: item.els.description.value.trim(),
                 bluStatus: 'pending',
-                // Mirrored to Bike Bureau the same way, by
-                // scripts/submit-to-bikebureau.js -- see
-                // .github/workflows/submit-to-bikebureau.yml.
-                bikeBureauStatus: 'pending',
+                // Never mirrored to Bike Bureau: app reports already went
+                // to the City, and Bike Bureau would create a duplicate
+                // city issue for them (see the photoFields flip below).
+                bikeBureauStatus: 'skipped-city-filed',
                 ...(autoFlagParkingDept ? {
                     parkingDeptFlag: 'flagged',
                     parkingDeptFlaggedAt: new Date().toISOString(),
@@ -5370,7 +5373,11 @@
                 if (!uid) uid = currentUid || await historySignedIn;
                 const photoRef = firebaseStorage.ref(`history/${uid}/${issueId}.jpg`);
                 await photoRef.put(await ensureUploadSafeSize(item.file), { contentType: 'image/jpeg' });
-                photoFields = { photoUrl: await photoRef.getDownloadURL(), bluStatus: 'pending', bikeBureauStatus: 'pending' };
+                // Bike Bureau creates a duplicate SeeClickFix issue for
+                // every submission, and every app submission already went
+                // to the City, so app reports are never queued for Bike
+                // Bureau (Jan 1, 2027). Only suppressed reports queue.
+                photoFields = { photoUrl: await photoRef.getDownloadURL(), bluStatus: 'pending', bikeBureauStatus: 'skipped-city-filed' };
             } catch (photoErr) {
                 logToConsole(`Could not upload full-size photo for #${issueId} to Storage -- BLU/Bike Bureau auto-submit will skip this report: ${photoErr instanceof Error ? photoErr.message : photoErr}`, true);
                 photoFields = { bluStatus: 'photo-upload-failed', bikeBureauStatus: 'photo-upload-failed' };
